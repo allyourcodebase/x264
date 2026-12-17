@@ -1,9 +1,12 @@
 const std = @import("std");
 
+pub const BitDepth = enum { all, @"8", @"10" };
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const pic = b.option(bool, "pic", "Position Independent Code");
+    const bit_depth = b.option(BitDepth, "bit_depth", "Bit Depth") orelse .all;
     const upstream = b.dependency("x264", .{});
     const lib = b.addLibrary(.{
         .name = "x264",
@@ -81,6 +84,13 @@ pub fn build(b: *std.Build) void {
     lib.root_module.addConfigHeader(config_h);
     lib.root_module.addIncludePath(upstream.path("."));
 
+    const common_flags: []const []const u8 = &.{
+        "-std=gnu99",
+        "-D_GNU_SOURCE",
+        "-ffast-math",
+        "-fno-tree-vectorize",
+        "-fvisibility=hidden",
+    };
     lib.root_module.addCSourceFiles(.{
         .root = upstream.path(""),
         .files = &.{
@@ -90,14 +100,52 @@ pub fn build(b: *std.Build) void {
             "common/tables.c",
             "encoder/api.c",
         },
-        .flags = &.{
-            "-std=gnu99",
-            "-D_GNU_SOURCE",
-            "-ffast-math",
-            "-fno-tree-vectorize",
-            "-fvisibility=hidden",
-        },
+        .flags = common_flags,
     });
+
+    // These get instantiated once or twice depending on `bit_depth`.
+    const srcs_x: []const []const u8 = &.{
+        "common/bitstream.c",
+        "common/cabac.c",
+        "common/common.c",
+        "common/dct.c",
+        "common/deblock.c",
+        "common/frame.c",
+        "common/macroblock.c",
+        "common/mc.c",
+        "common/mvpred.c",
+        "common/pixel.c",
+        "common/predict.c",
+        "common/quant.c",
+        "common/rectangle.c",
+        "common/set.c",
+        "common/vlc.c",
+        "encoder/analyse.c",
+        "encoder/cabac.c",
+        "encoder/cavlc.c",
+        "encoder/encoder.c",
+        "encoder/lookahead.c",
+        "encoder/macroblock.c",
+        "encoder/me.c",
+        "encoder/ratecontrol.c",
+        "encoder/set.c",
+    };
+    switch (bit_depth) {
+        .@"8" => {},
+        .@"10", .all => lib.root_module.addCSourceFiles(.{
+            .root = upstream.path(""),
+            .files = srcs_x,
+            .flags = common_flags ++ .{ "-DHIGH_BIT_DEPTH=1", "-DBIT_DEPTH=10" },
+        }),
+    }
+    switch (bit_depth) {
+        .@"10" => {},
+        .@"8", .all => lib.root_module.addCSourceFiles(.{
+            .root = upstream.path(""),
+            .files = srcs_x,
+            .flags = common_flags ++ .{ "-DHIGH_BIT_DEPTH=0", "-DBIT_DEPTH=8" },
+        }),
+    }
     lib.installHeader(upstream.path("x264.h"), "x264.h");
     lib.installHeader(b.path("x264_config.h"), "x264_config.h");
     b.installArtifact(lib);
