@@ -98,16 +98,49 @@ pub fn build(b: *std.Build) void {
             "-fvisibility=hidden",
         },
     });
-
-    lib.installHeadersDirectory(upstream.path(""), "", .{
-        .include_extensions = &.{
-            "x264.h",
-        },
-    });
-    lib.installHeadersDirectory(b.path(""), "", .{
-        .include_extensions = &.{
-            "x264_config.h",
-        },
-    });
+    lib.installHeader(upstream.path("x264.h"), "x264.h");
+    lib.installHeader(b.path("x264_config.h"), "x264_config.h");
     b.installArtifact(lib);
+
+    const cli = b.addExecutable(.{
+        .name = "x264",
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    cli.root_module.addCSourceFiles(.{
+        .root = upstream.path(""),
+        .files = &.{
+            "autocomplete.c",
+            "filters/filters.c",
+            "filters/video/crop.c",
+            "filters/video/fix_vfr_pts.c",
+            "filters/video/internal.c",
+            "filters/video/resize.c",
+            "filters/video/select_every.c",
+            "filters/video/source.c",
+            "filters/video/video.c",
+            "input/input.c",
+            "input/raw.c",
+            "input/timecode.c",
+            "input/y4m.c",
+            "output/flv.c",
+            "output/flv_bytestream.c",
+            "output/matroska.c",
+            "output/matroska_ebml.c",
+            "output/raw.c",
+            "x264.c",
+        },
+        .flags = &.{
+            "-std=gnu99",
+            "-D_GNU_SOURCE",
+            "-ffast-math",
+            "-fno-tree-vectorize",
+            "-fvisibility=hidden",
+        },
+    });
+    cli.root_module.addIncludePath(upstream.path("."));
+    cli.root_module.linkLibrary(lib);
+    b.installArtifact(cli);
 }
