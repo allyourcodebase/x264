@@ -1,0 +1,113 @@
+const std = @import("std");
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+    const pic = b.option(bool, "pic", "Position Independent Code");
+    const upstream = b.dependency("x264", .{});
+    const lib = b.addLibrary(.{
+        .name = "x264",
+        .linkage = .static,
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .pic = pic,
+        }),
+    });
+    const config_h = b.addConfigHeader(.{
+        .style = .blank,
+        .include_path = "config.h",
+        .include_guard = "X264_CONFIG_H",
+    }, .{
+        .HAVE_MALLOC_H = true,
+        .HAVE_X86_INLINE_ASM = true,
+        .HAVE_MMX = true,
+        .ARCH_X86_64 = true,
+        .SYS_LINUX = true,
+        .STACK_ALIGNMENT = 64,
+        .HAVE_POSIXTHREAD = true,
+        .HAVE_CPU_COUNT = true,
+        .HAVE_THREAD = true,
+        .HAVE_SYNC_FETCH_AND_ADD = true,
+        .HAVE_LOG2F = true,
+        .HAVE_STRTOK_R = true,
+        .HAVE_CLOCK_GETTIME = true,
+        .HAVE_GETAUXVAL = true,
+        .HAVE_SYSCONF = true,
+        .HAVE_MMAP = true,
+        .HAVE_THP = true,
+        .HAVE_VECTOREXT = true,
+        .fseek = .fseeko,
+        .ftell = .ftello,
+        .HAVE_BITDEPTH8 = true,
+        .HAVE_BITDEPTH10 = true,
+        .HAVE_GPL = true,
+        .HAVE_INTERLACED = true,
+        .HAVE_OPENCL = false,
+        .HAVE_ALTIVEC = false,
+        .HAVE_ALTIVEC_H = false,
+        .HAVE_ARMV6 = false,
+        .HAVE_ARMV6T2 = false,
+        .HAVE_NEON = false,
+        .HAVE_AARCH64 = false,
+        .HAVE_BEOSTHREAD = false,
+        .HAVE_WIN32THREAD = false,
+        .HAVE_SWSCALE = false,
+        .HAVE_LAVF = false,
+        .HAVE_FFMS = false,
+        .HAVE_GPAC = false,
+        .HAVE_AVS = false,
+        .HAVE_LSMASH = false,
+        .HAVE_AS_FUNC = false,
+        .HAVE_INTEL_DISPATCHER = false,
+        .HAVE_MSA = false,
+        .HAVE_LSX = false,
+        .HAVE_WINRT = false,
+        .HAVE_VSX = false,
+        .HAVE_ARM_INLINE_ASM = false,
+        .HAVE_ELF_AUX_INFO = false,
+        .HAVE_DOTPROD = false,
+        .HAVE_I8MM = false,
+        .HAVE_SVE = false,
+        .HAVE_SVE2 = false,
+        .HAVE_RISCV64 = false,
+        .HAVE_RVV = false,
+        .HAVE_AS_ARCHEXT_DOTPROD_DIRECTIVE = false,
+        .HAVE_AS_ARCHEXT_I8MM_DIRECTIVE = false,
+        .HAVE_AS_ARCHEXT_SVE_DIRECTIVE = false,
+        .HAVE_AS_ARCHEXT_SVE2_DIRECTIVE = false,
+    });
+    lib.root_module.addConfigHeader(config_h);
+    lib.root_module.addIncludePath(upstream.path("."));
+
+    lib.root_module.addCSourceFiles(.{
+        .root = upstream.path(""),
+        .files = &.{
+            "common/osdep.c",
+            "common/base.c",
+            "common/cpu.c",
+            "common/tables.c",
+            "encoder/api.c",
+        },
+        .flags = &.{
+            "-std=gnu99",
+            "-D_GNU_SOURCE",
+            "-ffast-math",
+            "-fno-tree-vectorize",
+            "-fvisibility=hidden",
+        },
+    });
+
+    lib.installHeadersDirectory(upstream.path(""), "", .{
+        .include_extensions = &.{
+            "x264.h",
+        },
+    });
+    lib.installHeadersDirectory(b.path(""), "", .{
+        .include_extensions = &.{
+            "x264_config.h",
+        },
+    });
+    b.installArtifact(lib);
+}
