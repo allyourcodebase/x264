@@ -10,6 +10,7 @@
         .nasm = .{
             .url = "git+https://github.com/allyourcodebase/nasm?ref=4.0.x#351b5cd4f1b6f10c038bbe458f5ba631c9929123",
             .hash = "nasm-4.0.0+3.2.0-B_Nnpa9WAAA-pVfXRFzxCj0fE4PPH1RA1xpjW0m86Me3",
+            .lazy = true, // for x86 only
         },
     },
     .paths = .{

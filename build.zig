@@ -13,11 +13,8 @@ pub fn build(b: *std.Build) !void {
         .debug => false,
         .fast, .safe, .small => true,
     };
+    const nasm_namespace = b.createNamespace();
     const upstream = b.dependency("x264", .{});
-    const nasm_dep = b.dependency("nasm", .{
-        .optimize = .ReleaseFast,
-    });
-    const nasm_exe = nasm_dep.artifact("nasm");
     const common_flags: []const []const u8 = &.{
         "-std=gnu99",
         "-D_GNU_SOURCE",
@@ -198,7 +195,11 @@ pub fn build(b: *std.Build) !void {
                 "common/x86/mc-c.c",
                 "common/x86/predict-c.c",
             });
-            lib.root_module.addObjectFile(runNasm(b, nasm_exe, upstream, "common/x86/cpu-a.asm", t, strip, .all));
+            if (nasmExe(nasm_namespace, &lib.step)) |nasm_exe| {
+                lib.root_module.addObjectFile(
+                    runNasm(b, nasm_exe, upstream, "common/x86/cpu-a.asm", t, strip, .all),
+                );
+            }
         },
         .x86_64 => {
             try lib_asm_x.appendSlice(b.allocator, &.{
@@ -220,7 +221,11 @@ pub fn build(b: *std.Build) !void {
                 "common/x86/mc-c.c",
                 "common/x86/predict-c.c",
             });
-            lib.root_module.addObjectFile(runNasm(b, nasm_exe, upstream, "common/x86/cpu-a.asm", t, strip, .all));
+            if (nasmExe(nasm_namespace, &lib.step)) |nasm_exe| {
+                lib.root_module.addObjectFile(
+                    runNasm(b, nasm_exe, upstream, "common/x86/cpu-a.asm", t, strip, .all),
+                );
+            }
         },
         else => {},
     }
@@ -241,10 +246,16 @@ pub fn build(b: *std.Build) !void {
                 .flags = flags,
             });
 
-            for (lib_asm_x.items) |input_file| {
-                lib.root_module.addObjectFile(runNasm(b, nasm_exe, upstream, input_file, t, strip, .@"10"));
+            if (nasmExe(nasm_namespace, &lib.step)) |nasm_exe| {
+                for (lib_asm_x.items) |input_file| {
+                    lib.root_module.addObjectFile(
+                        runNasm(b, nasm_exe, upstream, input_file, t, strip, .@"10"),
+                    );
+                }
+                lib.root_module.addObjectFile(
+                    runNasm(b, nasm_exe, upstream, "common/x86/sad16-a.asm", t, strip, .@"10"),
+                );
             }
-            lib.root_module.addObjectFile(runNasm(b, nasm_exe, upstream, "common/x86/sad16-a.asm", t, strip, .@"10"));
         },
     }
     switch (bit_depth) {
@@ -264,10 +275,16 @@ pub fn build(b: *std.Build) !void {
                 .flags = flags,
             });
 
-            for (lib_asm_x.items) |input_file| {
-                lib.root_module.addObjectFile(runNasm(b, nasm_exe, upstream, input_file, t, strip, .@"8"));
+            if (nasmExe(nasm_namespace, &lib.step)) |nasm_exe| {
+                for (lib_asm_x.items) |input_file| {
+                    lib.root_module.addObjectFile(
+                        runNasm(b, nasm_exe, upstream, input_file, t, strip, .@"8"),
+                    );
+                }
+                lib.root_module.addObjectFile(
+                    runNasm(b, nasm_exe, upstream, "common/x86/sad-a.asm", t, strip, .@"8"),
+                );
             }
-            lib.root_module.addObjectFile(runNasm(b, nasm_exe, upstream, "common/x86/sad-a.asm", t, strip, .@"8"));
         },
     }
 
@@ -376,4 +393,9 @@ fn have_arm_feat(t: std.Target, feat: std.Target.arm.Feature) bool {
         .arm, .armeb => std.Target.arm.featureSetHas(t.cpu.features, feat),
         else => false,
     };
+}
+
+fn nasmExe(b: *std.Build, step: *std.Build.Step) ?*std.Build.Step.Compile {
+    const nasm_dep = b.dependencyStep(step, "nasm", .{ .optimize = .fast }) orelse return null;
+    return nasm_dep.artifact("nasm");
 }
