@@ -4,6 +4,7 @@ pub const BitDepth = enum { all, @"8", @"10" };
 
 pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
+    const t = target.result;
     const optimize = b.standardOptimizeOption(.{});
     const pic = b.option(bool, "pic", "Position Independent Code");
     const bit_depth = b.option(BitDepth, "bit_depth", "Bit Depth") orelse .all;
@@ -35,17 +36,18 @@ pub fn build(b: *std.Build) !void {
             .strip = strip,
         }),
     });
+    const stack_alignment = 64;
     const config_h = b.addConfigHeader(.{
         .style = .blank,
         .include_path = "config.h",
         .include_guard = "X264_CONFIG_H",
     }, .{
         .HAVE_MALLOC_H = true,
-        .HAVE_X86_INLINE_ASM = true,
-        .HAVE_MMX = true,
-        .ARCH_X86_64 = true,
-        .SYS_LINUX = true,
-        .STACK_ALIGNMENT = 64,
+        .HAVE_X86_INLINE_ASM = t.cpu.arch.isX86(),
+        .HAVE_MMX = have_x86_feat(t, .mmx),
+        .ARCH_X86_64 = t.cpu.arch == .x86_64,
+        .SYS_LINUX = t.os.tag == .linux,
+        .STACK_ALIGNMENT = stack_alignment,
         .HAVE_POSIXTHREAD = true,
         .HAVE_CPU_COUNT = true,
         .HAVE_THREAD = thread,
@@ -60,17 +62,17 @@ pub fn build(b: *std.Build) !void {
         .HAVE_VECTOREXT = true,
         .fseek = .fseeko,
         .ftell = .ftello,
-        .HAVE_BITDEPTH8 = true,
-        .HAVE_BITDEPTH10 = true,
+        .HAVE_BITDEPTH8 = .bit_depth != .@"10",
+        .HAVE_BITDEPTH10 = .bit_depth != .@"8",
         .HAVE_GPL = true,
         .HAVE_INTERLACED = true,
-        .HAVE_OPENCL = false,
+        .HAVE_OPENCL = bit_depth == .@"8",
         .HAVE_ALTIVEC = false,
         .HAVE_ALTIVEC_H = false,
         .HAVE_ARMV6 = false,
         .HAVE_ARMV6T2 = false,
-        .HAVE_NEON = false,
-        .HAVE_AARCH64 = false,
+        .HAVE_NEON = have_aarch64_feat(t, .neon),
+        .HAVE_AARCH64 = t.cpu.arch.isAarch64(),
         .HAVE_BEOSTHREAD = false,
         .HAVE_WIN32THREAD = false,
         .HAVE_SWSCALE = false,
@@ -85,13 +87,13 @@ pub fn build(b: *std.Build) !void {
         .HAVE_LSX = false,
         .HAVE_WINRT = false,
         .HAVE_VSX = false,
-        .HAVE_ARM_INLINE_ASM = false,
+        .HAVE_ARM_INLINE_ASM = t.cpu.arch.isArm() or t.cpu.arch.isAarch64(),
         .HAVE_ELF_AUX_INFO = false,
         .HAVE_DOTPROD = false,
-        .HAVE_I8MM = false,
+        .HAVE_I8MM = have_arm_feat(t, .i8mm) or have_aarch64_feat(t, .i8mm),
         .HAVE_SVE = false,
         .HAVE_SVE2 = false,
-        .HAVE_RISCV64 = false,
+        .HAVE_RISCV64 = t.cpu.arch == .riscv64,
         .HAVE_RVV = false,
         .HAVE_AS_ARCHEXT_DOTPROD_DIRECTIVE = false,
         .HAVE_AS_ARCHEXT_I8MM_DIRECTIVE = false,
@@ -186,7 +188,7 @@ pub fn build(b: *std.Build) !void {
         try lib_src_x.append(b.allocator, "common/threadpool.c");
         try cli_src_x.append(b.allocator, "input/thread.c");
     }
-    switch (target.result.cpu.arch) {
+    switch (t.cpu.arch) {
         .x86 => {
             try lib_asm_x.appendSlice(b.allocator, &.{
                 "common/x86/dct-32.asm",
@@ -196,6 +198,7 @@ pub fn build(b: *std.Build) !void {
                 "common/x86/mc-c.c",
                 "common/x86/predict-c.c",
             });
+            lib.root_module.addObjectFile(runNasm(b, nasm_exe, upstream, "common/x86/cpu-a.asm", t, strip, .all));
         },
         .x86_64 => {
             try lib_asm_x.appendSlice(b.allocator, &.{
@@ -217,6 +220,7 @@ pub fn build(b: *std.Build) !void {
                 "common/x86/mc-c.c",
                 "common/x86/predict-c.c",
             });
+            lib.root_module.addObjectFile(runNasm(b, nasm_exe, upstream, "common/x86/cpu-a.asm", t, strip, .all));
         },
         else => {},
     }
@@ -238,15 +242,9 @@ pub fn build(b: *std.Build) !void {
             });
 
             for (lib_asm_x.items) |input_file| {
-                const nasm_run = b.addRunArtifact(nasm_exe);
-                addNasmArgs(nasm_run, upstream, target.result, strip, .@"10");
-
-                const output_basename = basenameNewExtension(b, input_file, ".o");
-                nasm_run.addArgs(&.{"-o"});
-                lib.root_module.addObjectFile(nasm_run.addOutputFileArg(output_basename));
-
-                nasm_run.addFileArg(upstream.path(input_file));
+                lib.root_module.addObjectFile(runNasm(b, nasm_exe, upstream, input_file, t, strip, .@"10"));
             }
+            lib.root_module.addObjectFile(runNasm(b, nasm_exe, upstream, "common/x86/sad16-a.asm", t, strip, .@"10"));
         },
     }
     switch (bit_depth) {
@@ -267,17 +265,12 @@ pub fn build(b: *std.Build) !void {
             });
 
             for (lib_asm_x.items) |input_file| {
-                const nasm_run = b.addRunArtifact(nasm_exe);
-                addNasmArgs(nasm_run, upstream, target.result, strip, .@"8");
-
-                const output_basename = basenameNewExtension(b, input_file, ".o");
-                nasm_run.addArgs(&.{"-o"});
-                lib.root_module.addObjectFile(nasm_run.addOutputFileArg(output_basename));
-
-                nasm_run.addFileArg(upstream.path(input_file));
+                lib.root_module.addObjectFile(runNasm(b, nasm_exe, upstream, input_file, t, strip, .@"8"));
             }
+            lib.root_module.addObjectFile(runNasm(b, nasm_exe, upstream, "common/x86/sad-a.asm", t, strip, .@"8"));
         },
     }
+
     lib.installHeader(upstream.path("x264.h"), "x264.h");
     lib.installHeader(b.path("x264_config.h"), "x264_config.h");
     b.installArtifact(lib);
@@ -285,6 +278,29 @@ pub fn build(b: *std.Build) !void {
     cli.root_module.addIncludePath(upstream.path("."));
     cli.root_module.linkLibrary(lib);
     b.installArtifact(cli);
+}
+
+fn runNasm(
+    b: *std.Build,
+    nasm_exe: *std.Build.Step.Compile,
+    upstream: *std.Build.Dependency,
+    input_file: []const u8,
+    t: std.Target,
+    strip: bool,
+    bit_depth: BitDepth,
+) std.Build.LazyPath {
+    const nasm_run = b.addRunArtifact(nasm_exe);
+    addNasmArgs(nasm_run, upstream, t, strip, bit_depth);
+
+    const output_basename = basenameNewExtension(b, input_file, switch (bit_depth) {
+        .all => ".o",
+        .@"8" => "-8.o",
+        .@"10" => "-10.o",
+    });
+    nasm_run.addArgs(&.{"-o"});
+    const object_path = nasm_run.addOutputFileArg(output_basename);
+    nasm_run.addFileArg(upstream.path(input_file));
+    return object_path;
 }
 
 fn addNasmArgs(
@@ -326,7 +342,7 @@ fn addNasmArgs(
     }
 
     switch (bit_depth) {
-        .all => unreachable,
+        .all => {},
         .@"8" => run.addArgs(&.{ "-DBIT_DEPTH=8", "-Dprivate_prefix=x264_8" }),
         .@"10" => run.addArgs(&.{ "-DBIT_DEPTH=10", "-Dprivate_prefix=x264_10" }),
     }
@@ -336,4 +352,28 @@ fn basenameNewExtension(b: *std.Build, path: []const u8, new_extension: []const 
     const basename = std.fs.path.basename(path);
     const ext = std.fs.path.extension(basename);
     return b.fmt("{s}{s}", .{ basename[0 .. basename.len - ext.len], new_extension });
+}
+
+fn have_x86_feat(t: std.Target, feat: std.Target.x86.Feature) bool {
+    return switch (t.cpu.arch) {
+        .x86, .x86_64 => std.Target.x86.featureSetHas(t.cpu.features, feat),
+        else => false,
+    };
+}
+
+fn have_aarch64_feat(t: std.Target, feat: std.Target.aarch64.Feature) bool {
+    return switch (t.cpu.arch) {
+        .aarch64,
+        .aarch64_be,
+        => std.Target.aarch64.featureSetHas(t.cpu.features, feat),
+
+        else => false,
+    };
+}
+
+fn have_arm_feat(t: std.Target, feat: std.Target.arm.Feature) bool {
+    return switch (t.cpu.arch) {
+        .arm, .armeb => std.Target.arm.featureSetHas(t.cpu.features, feat),
+        else => false,
+    };
 }
