@@ -1,6 +1,6 @@
-# libx264
+# x264
 
-This is [libx264](https://www.videolan.org/developers/x264.html),
+This is [x264](https://www.videolan.org/developers/x264.html),
 packaged for [Zig](https://ziglang.org/).
 
 ## Usage
@@ -8,7 +8,7 @@ packaged for [Zig](https://ziglang.org/).
 1. Update `build.zig.zon`:
 
 ```
-zig fetch --save git+https://github.com/allyourcodebase/libx264#1.0.x
+zig fetch --save git+https://github.com/allyourcodebase/x264#1.0.x
 ```
 
 2. Update `build.zig`:
@@ -21,6 +21,6 @@ if (b.systemIntegrationOption("x264", .{})) {
         .target = target,
         .optimize = optimize,
     });
-    exe.linkLibrary(x264_dep.artifact("x264"));
+    exe.linkLibrary(x264_dep.compilation(.{ .name = "x264", .kind = .lib }));
 }
 ```

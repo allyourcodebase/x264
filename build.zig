@@ -99,6 +99,7 @@ pub fn build(b: *std.Build) !void {
     });
     lib.root_module.addConfigHeader(config_h);
     lib.root_module.addIncludePath(upstream.path("."));
+    lib.root_module.addIncludePath(b.path(".")); // for x264_config.h
 
     lib.root_module.addCSourceFiles(.{
         .root = upstream.path(""),
@@ -292,7 +293,9 @@ pub fn build(b: *std.Build) !void {
     lib.installHeader(b.path("x264_config.h"), "x264_config.h");
     b.installArtifact(lib);
 
+    cli.root_module.addConfigHeader(config_h);
     cli.root_module.addIncludePath(upstream.path("."));
+    cli.root_module.addIncludePath(b.path(".")); // for x264_config.h
     cli.root_module.linkLibrary(lib);
     b.installArtifact(cli);
 }
