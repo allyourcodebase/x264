@@ -8,7 +8,7 @@ pub fn build(b: *std.Build) !void {
     const optimize = b.standardOptimizeOption(.{});
     const pic = b.option(bool, "pic", "Position Independent Code");
     const bit_depth = b.option(BitDepth, "bit_depth", "Bit Depth") orelse .all;
-    const thread = b.option(bool, "thread", "Multithreaded encoding") orelse false;
+    const thread = b.option(bool, "thread", "Multithreaded encoding") orelse true;
     const strip = b.option(bool, "strip", "Omit debug information") orelse switch (optimize) {
         .debug => false,
         .fast, .safe, .small => true,
