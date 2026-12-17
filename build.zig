@@ -2,12 +2,28 @@ const std = @import("std");
 
 pub const BitDepth = enum { all, @"8", @"10" };
 
-pub fn build(b: *std.Build) void {
+pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const pic = b.option(bool, "pic", "Position Independent Code");
     const bit_depth = b.option(BitDepth, "bit_depth", "Bit Depth") orelse .all;
+    const thread = b.option(bool, "thread", "Multithreaded encoding") orelse false;
+    const strip = b.option(bool, "strip", "Omit debug information") orelse switch (optimize) {
+        .debug => false,
+        .fast, .safe, .small => true,
+    };
     const upstream = b.dependency("x264", .{});
+    const nasm_dep = b.dependency("nasm", .{
+        .optimize = .ReleaseFast,
+    });
+    const nasm_exe = nasm_dep.artifact("nasm");
+    const common_flags: []const []const u8 = &.{
+        "-std=gnu99",
+        "-D_GNU_SOURCE",
+        "-ffast-math",
+        "-fno-tree-vectorize",
+        "-fvisibility=hidden",
+    };
     const lib = b.addLibrary(.{
         .name = "x264",
         .linkage = .static,
@@ -16,6 +32,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .link_libc = true,
             .pic = pic,
+            .strip = strip,
         }),
     });
     const config_h = b.addConfigHeader(.{
@@ -31,7 +48,7 @@ pub fn build(b: *std.Build) void {
         .STACK_ALIGNMENT = 64,
         .HAVE_POSIXTHREAD = true,
         .HAVE_CPU_COUNT = true,
-        .HAVE_THREAD = true,
+        .HAVE_THREAD = thread,
         .HAVE_SYNC_FETCH_AND_ADD = true,
         .HAVE_LOG2F = true,
         .HAVE_STRTOK_R = true,
@@ -84,13 +101,6 @@ pub fn build(b: *std.Build) void {
     lib.root_module.addConfigHeader(config_h);
     lib.root_module.addIncludePath(upstream.path("."));
 
-    const common_flags: []const []const u8 = &.{
-        "-std=gnu99",
-        "-D_GNU_SOURCE",
-        "-ffast-math",
-        "-fno-tree-vectorize",
-        "-fvisibility=hidden",
-    };
     lib.root_module.addCSourceFiles(.{
         .root = upstream.path(""),
         .files = &.{
@@ -103,58 +113,12 @@ pub fn build(b: *std.Build) void {
         .flags = common_flags,
     });
 
-    // These get instantiated once or twice depending on `bit_depth`.
-    const srcs_x: []const []const u8 = &.{
-        "common/bitstream.c",
-        "common/cabac.c",
-        "common/common.c",
-        "common/dct.c",
-        "common/deblock.c",
-        "common/frame.c",
-        "common/macroblock.c",
-        "common/mc.c",
-        "common/mvpred.c",
-        "common/pixel.c",
-        "common/predict.c",
-        "common/quant.c",
-        "common/rectangle.c",
-        "common/set.c",
-        "common/vlc.c",
-        "encoder/analyse.c",
-        "encoder/cabac.c",
-        "encoder/cavlc.c",
-        "encoder/encoder.c",
-        "encoder/lookahead.c",
-        "encoder/macroblock.c",
-        "encoder/me.c",
-        "encoder/ratecontrol.c",
-        "encoder/set.c",
-    };
-    switch (bit_depth) {
-        .@"8" => {},
-        .@"10", .all => lib.root_module.addCSourceFiles(.{
-            .root = upstream.path(""),
-            .files = srcs_x,
-            .flags = common_flags ++ .{ "-DHIGH_BIT_DEPTH=1", "-DBIT_DEPTH=10" },
-        }),
-    }
-    switch (bit_depth) {
-        .@"10" => {},
-        .@"8", .all => lib.root_module.addCSourceFiles(.{
-            .root = upstream.path(""),
-            .files = srcs_x,
-            .flags = common_flags ++ .{ "-DHIGH_BIT_DEPTH=0", "-DBIT_DEPTH=8" },
-        }),
-    }
-    lib.installHeader(upstream.path("x264.h"), "x264.h");
-    lib.installHeader(b.path("x264_config.h"), "x264_config.h");
-    b.installArtifact(lib);
-
     const cli = b.addExecutable(.{
         .name = "x264",
         .root_module = b.createModule(.{
             .target = target,
             .optimize = optimize,
+            .strip = strip,
         }),
     });
     cli.root_module.addCSourceFiles(.{
@@ -180,15 +144,196 @@ pub fn build(b: *std.Build) void {
             "output/raw.c",
             "x264.c",
         },
-        .flags = &.{
-            "-std=gnu99",
-            "-D_GNU_SOURCE",
-            "-ffast-math",
-            "-fno-tree-vectorize",
-            "-fvisibility=hidden",
-        },
+        .flags = common_flags,
     });
+
+    // These get instantiated once or twice depending on `bit_depth`.
+    var lib_src_x: std.ArrayList([]const u8) = .empty;
+    var cli_src_x: std.ArrayList([]const u8) = .empty;
+    var lib_asm_x: std.ArrayList([]const u8) = .empty;
+
+    try lib_src_x.appendSlice(b.allocator, &.{
+        "common/bitstream.c",
+        "common/cabac.c",
+        "common/common.c",
+        "common/dct.c",
+        "common/deblock.c",
+        "common/frame.c",
+        "common/macroblock.c",
+        "common/mc.c",
+        "common/mvpred.c",
+        "common/pixel.c",
+        "common/predict.c",
+        "common/quant.c",
+        "common/rectangle.c",
+        "common/set.c",
+        "common/vlc.c",
+        "encoder/analyse.c",
+        "encoder/cabac.c",
+        "encoder/cavlc.c",
+        "encoder/encoder.c",
+        "encoder/lookahead.c",
+        "encoder/macroblock.c",
+        "encoder/me.c",
+        "encoder/ratecontrol.c",
+        "encoder/set.c",
+    });
+    try cli_src_x.appendSlice(b.allocator, &.{
+        "filters/video/cache.c",
+        "filters/video/depth.c",
+    });
+    if (thread) {
+        try lib_src_x.append(b.allocator, "common/threadpool.c");
+        try cli_src_x.append(b.allocator, "input/thread.c");
+    }
+    switch (target.result.cpu.arch) {
+        .x86 => {
+            try lib_asm_x.appendSlice(b.allocator, &.{
+                "common/x86/dct-32.asm",
+                "common/x86/pixel-32.asm",
+            });
+            try lib_src_x.appendSlice(b.allocator, &.{
+                "common/x86/mc-c.c",
+                "common/x86/predict-c.c",
+            });
+        },
+        .x86_64 => {
+            try lib_asm_x.appendSlice(b.allocator, &.{
+                "common/x86/dct-64.asm",
+                "common/x86/trellis-64.asm",
+
+                "common/x86/bitstream-a.asm",
+                "common/x86/const-a.asm",
+                "common/x86/cabac-a.asm",
+                "common/x86/dct-a.asm",
+                "common/x86/deblock-a.asm",
+                "common/x86/mc-a.asm",
+                "common/x86/mc-a2.asm",
+                "common/x86/pixel-a.asm",
+                "common/x86/predict-a.asm",
+                "common/x86/quant-a.asm",
+            });
+            try lib_src_x.appendSlice(b.allocator, &.{
+                "common/x86/mc-c.c",
+                "common/x86/predict-c.c",
+            });
+        },
+        else => {},
+    }
+    switch (bit_depth) {
+        .@"8" => {},
+        .@"10", .all => {
+            const flags = common_flags ++ .{ "-DHIGH_BIT_DEPTH=1", "-DBIT_DEPTH=10" };
+
+            lib.root_module.addCSourceFiles(.{
+                .root = upstream.path(""),
+                .files = lib_src_x.items,
+                .flags = flags,
+            });
+
+            cli.root_module.addCSourceFiles(.{
+                .root = upstream.path(""),
+                .files = cli_src_x.items,
+                .flags = flags,
+            });
+
+            for (lib_asm_x.items) |input_file| {
+                const nasm_run = b.addRunArtifact(nasm_exe);
+                addNasmArgs(nasm_run, upstream, target.result, strip, .@"10");
+
+                const output_basename = basenameNewExtension(b, input_file, ".o");
+                nasm_run.addArgs(&.{"-o"});
+                lib.root_module.addObjectFile(nasm_run.addOutputFileArg(output_basename));
+
+                nasm_run.addFileArg(upstream.path(input_file));
+            }
+        },
+    }
+    switch (bit_depth) {
+        .@"10" => {},
+        .@"8", .all => {
+            const flags = common_flags ++ .{ "-DHIGH_BIT_DEPTH=0", "-DBIT_DEPTH=8" };
+
+            lib.root_module.addCSourceFiles(.{
+                .root = upstream.path(""),
+                .files = lib_src_x.items,
+                .flags = flags,
+            });
+
+            cli.root_module.addCSourceFiles(.{
+                .root = upstream.path(""),
+                .files = cli_src_x.items,
+                .flags = flags,
+            });
+
+            for (lib_asm_x.items) |input_file| {
+                const nasm_run = b.addRunArtifact(nasm_exe);
+                addNasmArgs(nasm_run, upstream, target.result, strip, .@"8");
+
+                const output_basename = basenameNewExtension(b, input_file, ".o");
+                nasm_run.addArgs(&.{"-o"});
+                lib.root_module.addObjectFile(nasm_run.addOutputFileArg(output_basename));
+
+                nasm_run.addFileArg(upstream.path(input_file));
+            }
+        },
+    }
+    lib.installHeader(upstream.path("x264.h"), "x264.h");
+    lib.installHeader(b.path("x264_config.h"), "x264_config.h");
+    b.installArtifact(lib);
+
     cli.root_module.addIncludePath(upstream.path("."));
     cli.root_module.linkLibrary(lib);
     b.installArtifact(cli);
+}
+
+fn addNasmArgs(
+    run: *std.Build.Step.Run,
+    upstream: *std.Build.Dependency,
+    t: std.Target,
+    strip: bool,
+    bit_depth: BitDepth,
+) void {
+    run.addArgs(&.{"-I"});
+    run.addDirectoryArg2(upstream.path("."), .{});
+
+    switch (t.cpu.arch) {
+        .x86 => {
+            run.addArgs(&.{ "-DARCH_X86=1", "-DSTACK_ALIGNMENT=64", "-I" });
+            run.addDirectoryArg2(upstream.path("common/x86/"), .{});
+            switch (t.ofmt) {
+                .macho => run.addArgs(&.{ "-f", "macho32" }),
+                .coff => run.addArgs(&.{ "-f", "win32" }),
+                else => {
+                    run.addArgs(&.{ "-f", "elf32" });
+                    if (!strip) run.addArgs(&.{ "-g", "-F", "dwarf" });
+                },
+            }
+        },
+        .x86_64 => {
+            run.addArgs(&.{ "-DARCH_X86_64=1", "-DSTACK_ALIGNMENT=64", "-I" });
+            run.addDirectoryArg2(upstream.path("common/x86/"), .{});
+            switch (t.ofmt) {
+                .macho => run.addArgs(&.{ "-f", "macho64" }),
+                .coff => run.addArgs(&.{ "-f", "win64" }),
+                else => {
+                    run.addArgs(&.{ "-f", "elf64" });
+                    if (!strip) run.addArgs(&.{ "-g", "-F", "dwarf" });
+                },
+            }
+        },
+        else => @panic("TODO"),
+    }
+
+    switch (bit_depth) {
+        .all => unreachable,
+        .@"8" => run.addArgs(&.{ "-DBIT_DEPTH=8", "-Dprivate_prefix=x264_8" }),
+        .@"10" => run.addArgs(&.{ "-DBIT_DEPTH=10", "-Dprivate_prefix=x264_10" }),
+    }
+}
+
+fn basenameNewExtension(b: *std.Build, path: []const u8, new_extension: []const u8) []const u8 {
+    const basename = std.fs.path.basename(path);
+    const ext = std.fs.path.extension(basename);
+    return b.fmt("{s}{s}", .{ basename[0 .. basename.len - ext.len], new_extension });
 }
