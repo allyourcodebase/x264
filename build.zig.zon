@@ -1,12 +1,12 @@
 .{
     .name = .x264,
-    .version = "1.0.1+0480cb05",
+    .version = "1.0.1+0480cb05-zig0.17.x",
     .fingerprint = 0x880351f11e508b, // Changing this has security and trust implications.
-    .minimum_zig_version = "0.18.0-dev.1831+81d360e8c",
+    .minimum_zig_version = "0.17.0",
     .dependencies = .{
         .x264 = .{
             .url = "git+https://code.videolan.org/videolan/x264.git#0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee",
-            .hash = "x264-0.0.0+0480cb05-__8AAMV6UwD7YmB7Yqnl1KNLYZOmCyCIxLE81ZrqNexr",
+            .hash = "N-V-__8AAMsuWgBLixRBUFIvBD-sgG1cF8lc61rslbOPt9Zk",
             .version = "0.0.0+0480cb05", // Upstream does not tag releases.
             .paths = .{
                 "COPYING",
@@ -23,8 +23,8 @@
             },
         },
         .nasm = .{
-            .url = "git+https://github.com/allyourcodebase/nasm?ref=4.0.x#351b5cd4f1b6f10c038bbe458f5ba631c9929123",
-            .hash = "nasm-4.0.0+3.2.0-B_Nnpa9WAAA-pVfXRFzxCj0fE4PPH1RA1xpjW0m86Me3",
+            .url = "git+https://github.com/allyourcodebase/nasm?ref=4.0.x-zig0.17.x#305cf6036f3c493f3955aa220fef468339190969",
+            .hash = "nasm-4.0.0+3.2.0-zig0.17.x-B_NnpZhWAACCEualdqf82azKeeHxKFVMQ4R3aFtDZ5up",
             .lazy = true, // Only for x86.
         },
     },

@@ -14,7 +14,6 @@ pub fn build(b: *std.Build) !void {
         .debug => false,
         .fast, .safe, .small => true,
     };
-    const nasm_namespace = b.createNamespace();
     const upstream = b.dependency("x264", .{});
     const common_flags: []const []const u8 = &.{
         "-std=gnu99",
@@ -37,7 +36,7 @@ pub fn build(b: *std.Build) !void {
     const have_sve = have_aarch64_feat(t, .sve);
     const have_sve2 = have_aarch64_feat(t, .sve2);
     const stack_alignment: u16 = switch (t.cpu.arch) {
-        .x86_64, .aarch64, .aarch64be, .riscv64 => 16,
+        .x86_64, .aarch64, .aarch64_be, .riscv64 => 16,
         else => 4,
     };
     const config_h = b.addConfigHeader(.{
@@ -204,11 +203,10 @@ pub fn build(b: *std.Build) !void {
                 "common/x86/mc-c.c",
                 "common/x86/predict-c.c",
             });
-            if (nasmExe(nasm_namespace, &lib.step)) |nasm_exe| {
-                lib.root_module.addObjectFile(
-                    runNasm(b, nasm_exe, upstream, "common/x86/cpu-a.asm", t, strip, .all, stack_alignment),
-                );
-            }
+            const nasm_exe = nasmExe(b);
+            lib.root_module.addObjectFile(
+                runNasm(b, nasm_exe, upstream, "common/x86/cpu-a.asm", t, strip, .all, stack_alignment),
+            );
         },
         .x86_64 => {
             try lib_nasm_x.appendSlice(arena, &.{
@@ -230,13 +228,12 @@ pub fn build(b: *std.Build) !void {
                 "common/x86/mc-c.c",
                 "common/x86/predict-c.c",
             });
-            if (nasmExe(nasm_namespace, &lib.step)) |nasm_exe| {
-                lib.root_module.addObjectFile(
-                    runNasm(b, nasm_exe, upstream, "common/x86/cpu-a.asm", t, strip, .all, stack_alignment),
-                );
-            }
+            const nasm_exe = nasmExe(b);
+            lib.root_module.addObjectFile(
+                runNasm(b, nasm_exe, upstream, "common/x86/cpu-a.asm", t, strip, .all, stack_alignment),
+            );
         },
-        .aarch64, .aarch64be => {
+        .aarch64, .aarch64_be => {
             try lib_asm_x.appendSlice(arena, &.{
                 "common/aarch64/bitstream-a.S",
                 "common/aarch64/cabac-a.S",
@@ -287,16 +284,15 @@ pub fn build(b: *std.Build) !void {
             });
 
             if (lib_nasm_x.items.len != 0) {
-                if (nasmExe(nasm_namespace, &lib.step)) |nasm_exe| {
-                    for (lib_nasm_x.items) |input_file| {
-                        lib.root_module.addObjectFile(
-                            runNasm(b, nasm_exe, upstream, input_file, t, strip, .@"10", stack_alignment),
-                        );
-                    }
+                const nasm_exe = nasmExe(b);
+                for (lib_nasm_x.items) |input_file| {
                     lib.root_module.addObjectFile(
-                        runNasm(b, nasm_exe, upstream, "common/x86/sad16-a.asm", t, strip, .@"10", stack_alignment),
+                        runNasm(b, nasm_exe, upstream, input_file, t, strip, .@"10", stack_alignment),
                     );
                 }
+                lib.root_module.addObjectFile(
+                    runNasm(b, nasm_exe, upstream, "common/x86/sad16-a.asm", t, strip, .@"10", stack_alignment),
+                );
             }
 
             lib.root_module.addCSourceFiles(.{
@@ -325,16 +321,15 @@ pub fn build(b: *std.Build) !void {
             });
 
             if (lib_nasm_x.items.len != 0) {
-                if (nasmExe(nasm_namespace, &lib.step)) |nasm_exe| {
-                    for (lib_nasm_x.items) |input_file| {
-                        lib.root_module.addObjectFile(
-                            runNasm(b, nasm_exe, upstream, input_file, t, strip, .@"8", stack_alignment),
-                        );
-                    }
+                const nasm_exe = nasmExe(b);
+                for (lib_nasm_x.items) |input_file| {
                     lib.root_module.addObjectFile(
-                        runNasm(b, nasm_exe, upstream, "common/x86/sad-a.asm", t, strip, .@"8", stack_alignment),
+                        runNasm(b, nasm_exe, upstream, input_file, t, strip, .@"8", stack_alignment),
                     );
                 }
+                lib.root_module.addObjectFile(
+                    runNasm(b, nasm_exe, upstream, "common/x86/sad-a.asm", t, strip, .@"8", stack_alignment),
+                );
             }
 
             lib.root_module.addCSourceFiles(.{
@@ -458,8 +453,8 @@ fn have_arm_feat(t: std.Target, feat: std.Target.arm.Feature) bool {
     };
 }
 
-fn nasmExe(b: *std.Build, step: *std.Build.Step) ?*std.Build.Step.Compile {
-    const nasm_dep = b.dependencyStep(step, "nasm", .{ .optimize = .fast }) orelse return null;
+fn nasmExe(b: *std.Build) *std.Build.Step.Compile {
+    const nasm_dep = b.dependency("nasm", .{ .optimize = .fast });
     return nasm_dep.artifact("nasm");
 }
 
