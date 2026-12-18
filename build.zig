@@ -3,6 +3,7 @@ const std = @import("std");
 pub const BitDepth = enum { all, @"8", @"10" };
 
 pub fn build(b: *std.Build) !void {
+    const arena = b.graph.arena;
     const target = b.standardTargetOptions(.{});
     const t = target.result;
     const optimize = b.standardOptimizeOption(.{});
@@ -33,6 +34,8 @@ pub fn build(b: *std.Build) !void {
             .strip = strip,
         }),
     });
+    const have_sve = have_aarch64_feat(t, .sve);
+    const have_sve2 = have_aarch64_feat(t, .sve2);
     const stack_alignment = 64;
     const config_h = b.addConfigHeader(.{
         .style = .blank,
@@ -86,10 +89,10 @@ pub fn build(b: *std.Build) !void {
         .HAVE_VSX = false,
         .HAVE_ARM_INLINE_ASM = t.cpu.arch.isArm() or t.cpu.arch.isAarch64(),
         .HAVE_ELF_AUX_INFO = false,
-        .HAVE_DOTPROD = false,
+        .HAVE_DOTPROD = have_arm_feat(t, .dotprod) or have_aarch64_feat(t, .dotprod),
         .HAVE_I8MM = have_arm_feat(t, .i8mm) or have_aarch64_feat(t, .i8mm),
-        .HAVE_SVE = false,
-        .HAVE_SVE2 = false,
+        .HAVE_SVE = have_sve,
+        .HAVE_SVE2 = have_sve2,
         .HAVE_RISCV64 = t.cpu.arch == .riscv64,
         .HAVE_RVV = false,
         .HAVE_AS_ARCHEXT_DOTPROD_DIRECTIVE = false,
@@ -97,6 +100,7 @@ pub fn build(b: *std.Build) !void {
         .HAVE_AS_ARCHEXT_SVE_DIRECTIVE = false,
         .HAVE_AS_ARCHEXT_SVE2_DIRECTIVE = false,
     });
+    if (t.cpu.arch.isAarch64()) config_h.addIdent("AS_ARCH_LEVEL", asArchLevel(b, t));
     lib.root_module.addConfigHeader(config_h);
     lib.root_module.addIncludePath(upstream.path("."));
     lib.root_module.addIncludePath(b.path(".")); // for x264_config.h
@@ -151,8 +155,9 @@ pub fn build(b: *std.Build) !void {
     var lib_src_x: std.ArrayList([]const u8) = .empty;
     var cli_src_x: std.ArrayList([]const u8) = .empty;
     var lib_nasm_x: std.ArrayList([]const u8) = .empty;
+    var lib_asm_x: std.ArrayList([]const u8) = .empty;
 
-    try lib_src_x.appendSlice(b.allocator, &.{
+    try lib_src_x.appendSlice(arena, &.{
         "common/bitstream.c",
         "common/cabac.c",
         "common/common.c",
@@ -178,21 +183,21 @@ pub fn build(b: *std.Build) !void {
         "encoder/ratecontrol.c",
         "encoder/set.c",
     });
-    try cli_src_x.appendSlice(b.allocator, &.{
+    try cli_src_x.appendSlice(arena, &.{
         "filters/video/cache.c",
         "filters/video/depth.c",
     });
     if (thread) {
-        try lib_src_x.append(b.allocator, "common/threadpool.c");
-        try cli_src_x.append(b.allocator, "input/thread.c");
+        try lib_src_x.append(arena, "common/threadpool.c");
+        try cli_src_x.append(arena, "input/thread.c");
     }
     switch (t.cpu.arch) {
         .x86 => {
-            try lib_nasm_x.appendSlice(b.allocator, &.{
+            try lib_nasm_x.appendSlice(arena, &.{
                 "common/x86/dct-32.asm",
                 "common/x86/pixel-32.asm",
             });
-            try lib_src_x.appendSlice(b.allocator, &.{
+            try lib_src_x.appendSlice(arena, &.{
                 "common/x86/mc-c.c",
                 "common/x86/predict-c.c",
             });
@@ -203,7 +208,7 @@ pub fn build(b: *std.Build) !void {
             }
         },
         .x86_64 => {
-            try lib_nasm_x.appendSlice(b.allocator, &.{
+            try lib_nasm_x.appendSlice(arena, &.{
                 "common/x86/dct-64.asm",
                 "common/x86/trellis-64.asm",
 
@@ -218,7 +223,7 @@ pub fn build(b: *std.Build) !void {
                 "common/x86/predict-a.asm",
                 "common/x86/quant-a.asm",
             });
-            try lib_src_x.appendSlice(b.allocator, &.{
+            try lib_src_x.appendSlice(arena, &.{
                 "common/x86/mc-c.c",
                 "common/x86/predict-c.c",
             });
@@ -227,6 +232,36 @@ pub fn build(b: *std.Build) !void {
                     runNasm(b, nasm_exe, upstream, "common/x86/cpu-a.asm", t, strip, .all),
                 );
             }
+        },
+        .aarch64, .aarch64be => {
+            try lib_asm_x.appendSlice(arena, &.{
+                "common/aarch64/bitstream-a.S",
+                "common/aarch64/cabac-a.S",
+                "common/aarch64/dct-a.S",
+                "common/aarch64/deblock-a.S",
+                "common/aarch64/mc-a.S",
+                "common/aarch64/pixel-a.S",
+                "common/aarch64/predict-a.S",
+                "common/aarch64/quant-a.S",
+            });
+            if (have_sve) {
+                try lib_asm_x.appendSlice(arena, &.{
+                    "common/aarch64/dct-a-sve.S",
+                    "common/aarch64/deblock-a-sve.S",
+                    "common/aarch64/mc-a-sve.S",
+                    "common/aarch64/pixel-a-sve.S",
+                });
+            }
+            if (have_sve2) {
+                try lib_asm_x.appendSlice(arena, &.{
+                    "common/aarch64/dct-a-sve2.S",
+                });
+            }
+            try lib_src_x.appendSlice(arena, &.{
+                "common/aarch64/asm-offsets.c",
+                "common/aarch64/mc-c.c",
+                "common/aarch64/predict-c.c",
+            });
         },
         else => {},
     }
@@ -259,6 +294,12 @@ pub fn build(b: *std.Build) !void {
                     );
                 }
             }
+
+            lib.root_module.addCSourceFiles(.{
+                .root = upstream.path(""),
+                .files = lib_asm_x.items,
+                .flags = flags,
+            });
         },
     }
     switch (bit_depth) {
@@ -290,6 +331,12 @@ pub fn build(b: *std.Build) !void {
                     );
                 }
             }
+
+            lib.root_module.addCSourceFiles(.{
+                .root = upstream.path(""),
+                .files = lib_asm_x.items,
+                .flags = flags,
+            });
         },
     }
 
@@ -405,4 +452,43 @@ fn have_arm_feat(t: std.Target, feat: std.Target.arm.Feature) bool {
 fn nasmExe(b: *std.Build, step: *std.Build.Step) ?*std.Build.Step.Compile {
     const nasm_dep = b.dependencyStep(step, "nasm", .{ .optimize = .fast }) orelse return null;
     return nasm_dep.artifact("nasm");
+}
+
+fn asArchLevel(b: *std.Build, t: std.Target) []const u8 {
+    const prefix = if (have_aarch64_feat(t, .v9_6a))
+        "armv9.6-a"
+    else if (have_aarch64_feat(t, .v9_5a))
+        "armv9.5-a"
+    else if (have_aarch64_feat(t, .v9_4a))
+        "armv9.4-a"
+    else if (have_aarch64_feat(t, .v9_3a))
+        "armv9.3-a"
+    else if (have_aarch64_feat(t, .v9_2a))
+        "armv9.2-a"
+    else if (have_aarch64_feat(t, .v9_1a))
+        "armv9.1-a"
+    else if (have_aarch64_feat(t, .v8_9a))
+        "armv8.9-a"
+    else if (have_aarch64_feat(t, .v8_8a))
+        "armv8.8-a"
+    else if (have_aarch64_feat(t, .v8_7a))
+        "armv8.6-a"
+    else if (have_aarch64_feat(t, .v8_6a))
+        "armv8.6-a"
+    else if (have_aarch64_feat(t, .v8_5a))
+        "armv8.5-a"
+    else if (have_aarch64_feat(t, .v8_4a))
+        "armv8.4-a"
+    else if (have_aarch64_feat(t, .v8_3a))
+        "armv8.3-a"
+    else if (have_aarch64_feat(t, .v8_2a))
+        "armv8.2-a"
+    else if (have_aarch64_feat(t, .v8_1a))
+        "armv8.1-a"
+    else
+        "armv8-a";
+
+    const crc = if (have_aarch64_feat(t, .crc)) "+crc" else "";
+
+    return b.fmt("{s}{s}", .{ prefix, crc });
 }
