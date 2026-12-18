@@ -36,7 +36,10 @@ pub fn build(b: *std.Build) !void {
     });
     const have_sve = have_aarch64_feat(t, .sve);
     const have_sve2 = have_aarch64_feat(t, .sve2);
-    const stack_alignment = 64;
+    const stack_alignment: u16 = switch (t.cpu.arch) {
+        .x86_64, .aarch64, .aarch64be, .riscv64 => 16,
+        else => 4,
+    };
     const config_h = b.addConfigHeader(.{
         .style = .blank,
         .include_path = "config.h",
@@ -203,7 +206,7 @@ pub fn build(b: *std.Build) !void {
             });
             if (nasmExe(nasm_namespace, &lib.step)) |nasm_exe| {
                 lib.root_module.addObjectFile(
-                    runNasm(b, nasm_exe, upstream, "common/x86/cpu-a.asm", t, strip, .all),
+                    runNasm(b, nasm_exe, upstream, "common/x86/cpu-a.asm", t, strip, .all, stack_alignment),
                 );
             }
         },
@@ -229,7 +232,7 @@ pub fn build(b: *std.Build) !void {
             });
             if (nasmExe(nasm_namespace, &lib.step)) |nasm_exe| {
                 lib.root_module.addObjectFile(
-                    runNasm(b, nasm_exe, upstream, "common/x86/cpu-a.asm", t, strip, .all),
+                    runNasm(b, nasm_exe, upstream, "common/x86/cpu-a.asm", t, strip, .all, stack_alignment),
                 );
             }
         },
@@ -286,11 +289,11 @@ pub fn build(b: *std.Build) !void {
                 if (nasmExe(nasm_namespace, &lib.step)) |nasm_exe| {
                     for (lib_nasm_x.items) |input_file| {
                         lib.root_module.addObjectFile(
-                            runNasm(b, nasm_exe, upstream, input_file, t, strip, .@"10"),
+                            runNasm(b, nasm_exe, upstream, input_file, t, strip, .@"10", stack_alignment),
                         );
                     }
                     lib.root_module.addObjectFile(
-                        runNasm(b, nasm_exe, upstream, "common/x86/sad16-a.asm", t, strip, .@"10"),
+                        runNasm(b, nasm_exe, upstream, "common/x86/sad16-a.asm", t, strip, .@"10", stack_alignment),
                     );
                 }
             }
@@ -323,11 +326,11 @@ pub fn build(b: *std.Build) !void {
                 if (nasmExe(nasm_namespace, &lib.step)) |nasm_exe| {
                     for (lib_nasm_x.items) |input_file| {
                         lib.root_module.addObjectFile(
-                            runNasm(b, nasm_exe, upstream, input_file, t, strip, .@"8"),
+                            runNasm(b, nasm_exe, upstream, input_file, t, strip, .@"8", stack_alignment),
                         );
                     }
                     lib.root_module.addObjectFile(
-                        runNasm(b, nasm_exe, upstream, "common/x86/sad-a.asm", t, strip, .@"8"),
+                        runNasm(b, nasm_exe, upstream, "common/x86/sad-a.asm", t, strip, .@"8", stack_alignment),
                     );
                 }
             }
@@ -359,9 +362,10 @@ fn runNasm(
     t: std.Target,
     strip: bool,
     bit_depth: BitDepth,
+    stack_alignment: u16,
 ) std.Build.LazyPath {
     const nasm_run = b.addRunArtifact(nasm_exe);
-    addNasmArgs(nasm_run, upstream, t, strip, bit_depth);
+    addNasmArgs(nasm_run, upstream, t, strip, bit_depth, stack_alignment);
 
     const output_basename = basenameNewExtension(b, input_file, switch (bit_depth) {
         .all => ".o",
@@ -380,13 +384,16 @@ fn addNasmArgs(
     t: std.Target,
     strip: bool,
     bit_depth: BitDepth,
+    stack_alignment: u16,
 ) void {
     run.addArgs(&.{"-I"});
     run.addDirectoryArg2(upstream.path("."), .{});
 
+    const stack_alignment_arg = run.step.owner.fmt("-DSTACK_ALIGNMENT={d}", .{stack_alignment});
+
     switch (t.cpu.arch) {
         .x86 => {
-            run.addArgs(&.{ "-DARCH_X86=1", "-DSTACK_ALIGNMENT=64", "-I" });
+            run.addArgs(&.{ "-DARCH_X86=1", stack_alignment_arg, "-I" });
             run.addDirectoryArg2(upstream.path("common/x86/"), .{});
             switch (t.ofmt) {
                 .macho => run.addArgs(&.{ "-f", "macho32" }),
@@ -398,7 +405,7 @@ fn addNasmArgs(
             }
         },
         .x86_64 => {
-            run.addArgs(&.{ "-DARCH_X86_64=1", "-DSTACK_ALIGNMENT=64", "-I" });
+            run.addArgs(&.{ "-DARCH_X86_64=1", stack_alignment_arg, "-I" });
             run.addDirectoryArg2(upstream.path("common/x86/"), .{});
             switch (t.ofmt) {
                 .macho => run.addArgs(&.{ "-f", "macho64" }),
