@@ -42,7 +42,7 @@ pub fn build(b: *std.Build) !void {
         .include_path = "config.h",
         .include_guard = "X264_CONFIG_H",
     }, .{
-        .HAVE_MALLOC_H = true,
+        .HAVE_MALLOC_H = t.os.tag == .linux,
         .HAVE_X86_INLINE_ASM = t.cpu.arch.isX86(),
         .HAVE_MMX = have_x86_feat(t, .mmx),
         .ARCH_X86_64 = t.cpu.arch == .x86_64,
@@ -55,7 +55,7 @@ pub fn build(b: *std.Build) !void {
         .HAVE_LOG2F = true,
         .HAVE_STRTOK_R = true,
         .HAVE_CLOCK_GETTIME = true,
-        .HAVE_GETAUXVAL = true,
+        .HAVE_GETAUXVAL = t.os.tag == .linux,
         .HAVE_SYSCONF = true,
         .HAVE_MMAP = true,
         .HAVE_THP = true,
