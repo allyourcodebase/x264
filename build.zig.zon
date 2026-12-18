@@ -1,6 +1,6 @@
 .{
     .name = .x264,
-    .version = "1.0.1-unreleased+0480cb05",
+    .version = "1.0.1+0480cb05",
     .fingerprint = 0x880351f11e508b, // Changing this has security and trust implications.
     .minimum_zig_version = "0.18.0-dev.1831+81d360e8c",
     .dependencies = .{
