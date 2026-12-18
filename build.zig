@@ -150,7 +150,7 @@ pub fn build(b: *std.Build) !void {
     // These get instantiated once or twice depending on `bit_depth`.
     var lib_src_x: std.ArrayList([]const u8) = .empty;
     var cli_src_x: std.ArrayList([]const u8) = .empty;
-    var lib_asm_x: std.ArrayList([]const u8) = .empty;
+    var lib_nasm_x: std.ArrayList([]const u8) = .empty;
 
     try lib_src_x.appendSlice(b.allocator, &.{
         "common/bitstream.c",
@@ -188,7 +188,7 @@ pub fn build(b: *std.Build) !void {
     }
     switch (t.cpu.arch) {
         .x86 => {
-            try lib_asm_x.appendSlice(b.allocator, &.{
+            try lib_nasm_x.appendSlice(b.allocator, &.{
                 "common/x86/dct-32.asm",
                 "common/x86/pixel-32.asm",
             });
@@ -203,7 +203,7 @@ pub fn build(b: *std.Build) !void {
             }
         },
         .x86_64 => {
-            try lib_asm_x.appendSlice(b.allocator, &.{
+            try lib_nasm_x.appendSlice(b.allocator, &.{
                 "common/x86/dct-64.asm",
                 "common/x86/trellis-64.asm",
 
@@ -247,15 +247,17 @@ pub fn build(b: *std.Build) !void {
                 .flags = flags,
             });
 
-            if (nasmExe(nasm_namespace, &lib.step)) |nasm_exe| {
-                for (lib_asm_x.items) |input_file| {
+            if (lib_nasm_x.items.len != 0) {
+                if (nasmExe(nasm_namespace, &lib.step)) |nasm_exe| {
+                    for (lib_nasm_x.items) |input_file| {
+                        lib.root_module.addObjectFile(
+                            runNasm(b, nasm_exe, upstream, input_file, t, strip, .@"10"),
+                        );
+                    }
                     lib.root_module.addObjectFile(
-                        runNasm(b, nasm_exe, upstream, input_file, t, strip, .@"10"),
+                        runNasm(b, nasm_exe, upstream, "common/x86/sad16-a.asm", t, strip, .@"10"),
                     );
                 }
-                lib.root_module.addObjectFile(
-                    runNasm(b, nasm_exe, upstream, "common/x86/sad16-a.asm", t, strip, .@"10"),
-                );
             }
         },
     }
@@ -276,15 +278,17 @@ pub fn build(b: *std.Build) !void {
                 .flags = flags,
             });
 
-            if (nasmExe(nasm_namespace, &lib.step)) |nasm_exe| {
-                for (lib_asm_x.items) |input_file| {
+            if (lib_nasm_x.items.len != 0) {
+                if (nasmExe(nasm_namespace, &lib.step)) |nasm_exe| {
+                    for (lib_nasm_x.items) |input_file| {
+                        lib.root_module.addObjectFile(
+                            runNasm(b, nasm_exe, upstream, input_file, t, strip, .@"8"),
+                        );
+                    }
                     lib.root_module.addObjectFile(
-                        runNasm(b, nasm_exe, upstream, input_file, t, strip, .@"8"),
+                        runNasm(b, nasm_exe, upstream, "common/x86/sad-a.asm", t, strip, .@"8"),
                     );
                 }
-                lib.root_module.addObjectFile(
-                    runNasm(b, nasm_exe, upstream, "common/x86/sad-a.asm", t, strip, .@"8"),
-                );
             }
         },
     }
@@ -358,7 +362,7 @@ fn addNasmArgs(
                 },
             }
         },
-        else => @panic("TODO"),
+        else => unreachable,
     }
 
     switch (bit_depth) {
