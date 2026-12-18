@@ -271,7 +271,8 @@ pub fn build(b: *std.Build) !void {
     switch (bit_depth) {
         .@"8" => {},
         .@"10", .all => {
-            const flags = common_flags ++ .{ "-DHIGH_BIT_DEPTH=1", "-DBIT_DEPTH=10" };
+            const unprefixed_flags = common_flags ++ .{ "-DHIGH_BIT_DEPTH=1", "-DBIT_DEPTH=10" };
+            const flags = if (t.ofmt == .macho) (unprefixed_flags ++ .{"-DPREFIX"}) else unprefixed_flags;
 
             lib.root_module.addCSourceFiles(.{
                 .root = upstream.path(""),
@@ -308,7 +309,8 @@ pub fn build(b: *std.Build) !void {
     switch (bit_depth) {
         .@"10" => {},
         .@"8", .all => {
-            const flags = common_flags ++ .{ "-DHIGH_BIT_DEPTH=0", "-DBIT_DEPTH=8" };
+            const unprefixed_flags = common_flags ++ .{ "-DHIGH_BIT_DEPTH=0", "-DBIT_DEPTH=8" };
+            const flags = if (t.ofmt == .macho) (unprefixed_flags ++ .{"-DPREFIX"}) else unprefixed_flags;
 
             lib.root_module.addCSourceFiles(.{
                 .root = upstream.path(""),
