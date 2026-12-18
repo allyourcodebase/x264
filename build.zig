@@ -398,7 +398,7 @@ fn addNasmArgs(
             run.addArgs(&.{ "-DARCH_X86=1", stack_alignment_arg, "-I" });
             run.addDirectoryArg2(upstream.path("common/x86/"), .{});
             switch (t.ofmt) {
-                .macho => run.addArgs(&.{ "-f", "macho32" }),
+                .macho => run.addArgs(&.{ "-f", "macho32", "-DPREFIX" }),
                 .coff => run.addArgs(&.{ "-f", "win32" }),
                 else => {
                     run.addArgs(&.{ "-f", "elf32" });
@@ -410,7 +410,7 @@ fn addNasmArgs(
             run.addArgs(&.{ "-DARCH_X86_64=1", stack_alignment_arg, "-I" });
             run.addDirectoryArg2(upstream.path("common/x86/"), .{});
             switch (t.ofmt) {
-                .macho => run.addArgs(&.{ "-f", "macho64" }),
+                .macho => run.addArgs(&.{ "-f", "macho64", "-DPREFIX" }),
                 .coff => run.addArgs(&.{ "-f", "win64" }),
                 else => {
                     run.addArgs(&.{ "-f", "elf64" });
