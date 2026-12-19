@@ -19,6 +19,7 @@ pub fn build(b: *std.Build) !void {
     const common_flags: []const []const u8 = &.{
         "-std=gnu99",
         "-D_GNU_SOURCE",
+        "-D__DATE__=\"\"",
         "-ffast-math",
         "-fno-tree-vectorize",
         "-fvisibility=hidden",
