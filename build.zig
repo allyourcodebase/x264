@@ -33,6 +33,8 @@ pub fn build(b: *std.Build) !void {
             .link_libc = true,
             .pic = pic,
             .strip = strip,
+            .omit_frame_pointer = if (t.cpu.arch == .x86) true else null,
+            .sanitize_c = .off,
         }),
     });
     const have_sve = have_aarch64_feat(t, .sve);
@@ -47,12 +49,14 @@ pub fn build(b: *std.Build) !void {
         .include_guard = "X264_CONFIG_H",
     }, .{
         .HAVE_MALLOC_H = t.os.tag == .linux,
-        .HAVE_X86_INLINE_ASM = t.cpu.arch.isX86(),
+        .HAVE_X86_INLINE_ASM = t.cpu.arch.isX86() and
+            !(t.cpu.arch == .x86 and optimize == .debug),
         .HAVE_MMX = have_x86_feat(t, .mmx),
+        .ARCH_X86 = t.cpu.arch == .x86,
         .ARCH_X86_64 = t.cpu.arch == .x86_64,
         .SYS_LINUX = t.os.tag == .linux,
         .STACK_ALIGNMENT = stack_alignment,
-        .HAVE_POSIXTHREAD = true,
+        .HAVE_POSIXTHREAD = thread,
         .HAVE_CPU_COUNT = true,
         .HAVE_THREAD = thread,
         .HAVE_SYNC_FETCH_AND_ADD = true,
@@ -66,11 +70,11 @@ pub fn build(b: *std.Build) !void {
         .HAVE_VECTOREXT = true,
         .fseek = .fseeko,
         .ftell = .ftello,
-        .HAVE_BITDEPTH8 = .bit_depth != .@"10",
-        .HAVE_BITDEPTH10 = .bit_depth != .@"8",
+        .HAVE_BITDEPTH8 = bit_depth != .@"10",
+        .HAVE_BITDEPTH10 = bit_depth != .@"8",
         .HAVE_GPL = true,
         .HAVE_INTERLACED = true,
-        .HAVE_OPENCL = bit_depth == .@"8",
+        .HAVE_OPENCL = false,
         .HAVE_ALTIVEC = false,
         .HAVE_ALTIVEC_H = false,
         .HAVE_ARMV6 = false,
@@ -105,9 +109,23 @@ pub fn build(b: *std.Build) !void {
         .HAVE_AS_ARCHEXT_SVE2_DIRECTIVE = false,
     });
     if (t.cpu.arch.isAarch64()) config_h.addIdent("AS_ARCH_LEVEL", asArchLevel(b, t));
+
+    // X264_BIT_DEPTH is 8, 10, or 0 when both depths are compiled in.
+    const x264_config_h = b.addConfigHeader(.{
+        .style = .{ .autoconf_file = b.path("x264_config.h") },
+        .include_path = "x264_config.h",
+    }, .{
+        .X264_BIT_DEPTH = switch (bit_depth) {
+            .all => @as(i64, 0),
+            .@"8" => @as(i64, 8),
+            .@"10" => @as(i64, 10),
+        },
+    });
+    const x264_config_dir = x264_config_h.getOutputDir();
+
     lib.root_module.addConfigHeader(config_h);
     lib.root_module.addIncludePath(upstream.path("."));
-    lib.root_module.addIncludePath(b.path(".")); // for x264_config.h
+    lib.root_module.addIncludePath(x264_config_dir);
 
     lib.root_module.addCSourceFiles(.{
         .root = upstream.path(""),
@@ -127,6 +145,7 @@ pub fn build(b: *std.Build) !void {
             .target = target,
             .optimize = optimize,
             .strip = strip,
+            .sanitize_c = .off,
         }),
     });
     cli.root_module.addCSourceFiles(.{
@@ -196,26 +215,15 @@ pub fn build(b: *std.Build) !void {
         try cli_src_x.append(arena, "input/thread.c");
     }
     switch (t.cpu.arch) {
-        .x86 => {
-            try lib_nasm_x.appendSlice(arena, &.{
+        .x86, .x86_64 => {
+            try lib_nasm_x.appendSlice(arena, if (t.cpu.arch == .x86) &.{
                 "common/x86/dct-32.asm",
                 "common/x86/pixel-32.asm",
-            });
-            try lib_src_x.appendSlice(arena, &.{
-                "common/x86/mc-c.c",
-                "common/x86/predict-c.c",
-            });
-            if (nasmExe(nasm_namespace, &lib.step)) |nasm_exe| {
-                lib.root_module.addObjectFile(
-                    runNasm(b, nasm_exe, upstream, "common/x86/cpu-a.asm", t, strip, .all, stack_alignment),
-                );
-            }
-        },
-        .x86_64 => {
-            try lib_nasm_x.appendSlice(arena, &.{
+            } else &.{
                 "common/x86/dct-64.asm",
                 "common/x86/trellis-64.asm",
-
+            });
+            try lib_nasm_x.appendSlice(arena, &.{
                 "common/x86/bitstream-a.asm",
                 "common/x86/const-a.asm",
                 "common/x86/cabac-a.asm",
@@ -347,12 +355,12 @@ pub fn build(b: *std.Build) !void {
     }
 
     lib.installHeader(upstream.path("x264.h"), "x264.h");
-    lib.installHeader(b.path("x264_config.h"), "x264_config.h");
+    lib.installHeader(x264_config_h.getOutputFile(), "x264_config.h");
     b.installArtifact(lib);
 
     cli.root_module.addConfigHeader(config_h);
     cli.root_module.addIncludePath(upstream.path("."));
-    cli.root_module.addIncludePath(b.path(".")); // for x264_config.h
+    cli.root_module.addIncludePath(x264_config_dir);
     cli.root_module.linkLibrary(lib);
     b.installArtifact(cli);
 }
@@ -396,11 +404,11 @@ fn addNasmArgs(
 
     switch (t.cpu.arch) {
         .x86 => {
-            run.addArgs(&.{ "-DARCH_X86=1", stack_alignment_arg, "-I" });
+            run.addArgs(&.{ "-DARCH_X86=1", "-DARCH_X86_64=0", stack_alignment_arg, "-I" });
             run.addDirectoryArg2(upstream.path("common/x86/"), .{});
             switch (t.ofmt) {
                 .macho => run.addArgs(&.{ "-f", "macho32", "-DPREFIX" }),
-                .coff => run.addArgs(&.{ "-f", "win32" }),
+                .coff => run.addArgs(&.{ "-f", "win32", "-DPREFIX" }),
                 else => {
                     run.addArgs(&.{ "-f", "elf32" });
                     if (!strip) run.addArgs(&.{ "-g", "-F", "dwarf" });
